@@ -1,5 +1,15 @@
 .. currentmodule:: jinja2
 
+Version 3.1.7
+-------------
+
+Unreleased
+
+-   ``meta.find_undeclared_variables`` does not report a variable that is
+    assigned in every branch of an ``if`` statement before it is used, and
+    the template no longer looks it up in the context. :issue:`2069`
+
+
 Version 3.1.6
 -------------
 

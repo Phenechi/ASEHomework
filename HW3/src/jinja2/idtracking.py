@@ -142,7 +142,17 @@ class Symbols:
                 if outer_target is not None:
                     self.loads[target] = (VAR_LOAD_ALIAS, outer_target)
                     continue
-            self.loads[target] = (VAR_LOAD_RESOLVE, name)
+
+            # If every branch assigns the name before reading it, the
+            # value from the context can never be observed, so there is
+            # no need to resolve it.
+            if all(
+                sym.loads.get(target) == (VAR_LOAD_UNDEFINED, None)
+                for sym in branch_symbols
+            ):
+                self.loads[target] = (VAR_LOAD_UNDEFINED, None)
+            else:
+                self.loads[target] = (VAR_LOAD_RESOLVE, name)
 
     def dump_stores(self) -> t.Dict[str, str]:
         rv: t.Dict[str, str] = {}
@@ -262,10 +272,17 @@ class FrameSymbolVisitor(NodeVisitor):
             self.symbols = original_symbols
             return rv
 
-        body_symbols = inner_visit(node.body)
-        elif_symbols = inner_visit(node.elif_)
-        else_symbols = inner_visit(node.else_ or ())
-        self.symbols.branch_update([body_symbols, elif_symbols, else_symbols])
+        # Each elif is a separate branch. Its test is only evaluated if the
+        # previous tests failed, so it is analyzed as part of that branch.
+        # The else branch is always included, even if empty, since it
+        # represents the path where no other branch was taken.
+        branch_symbols = [inner_visit(node.body)]
+
+        for elif_ in node.elif_:
+            branch_symbols.append(inner_visit([elif_.test, *elif_.body]))
+
+        branch_symbols.append(inner_visit(node.else_ or ()))
+        self.symbols.branch_update(branch_symbols)
 
     def visit_Macro(self, node: nodes.Macro, **kwargs: t.Any) -> None:
         self.symbols.store(node.name)
