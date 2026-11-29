@@ -172,12 +172,3 @@ if/elif/else templates with inner scopes and rendered each under every
 combination of conditions. Output was identical to Jinja 3.1.6 in all of them,
 and `find_undeclared_variables` never missed a variable that is actually read
 from the context.
-
-## Known limitation
-
-A variable that is assigned in only *some* branches and then unconditionally
-reassigned before it is read is still reported. For example, in
-`{% if b %}{% set x = 2 %}{% endif %}{% set x = 3 %}{{ x }}`, `x` is reported
-even though the context value is never used. This is not the
-"every branch" case from the issue, and Jinja 3.1.4 and 3.1.6 behave the same
-way. The result errs on the side of reporting too much, which is safe.
