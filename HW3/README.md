@@ -37,11 +37,14 @@ for this assignment shows up as a diff on top of it.
 | `78b9e6f` | Reproduction tests only. They **fail** on this commit. |
 | `05ea312` | The fix, in `src/jinja2/idtracking.py`, plus a `CHANGES.rst` entry |
 | `261f3d9` | Additional tests for related scenarios |
+| `3512057` | This README |
+| `8f9e908` | Refinement of the fix: a regression found during regression testing (see [below](#regression-found-during-validation)) |
+| `7712e5e` | Tests for that regression |
 
 To see every change made to Jinja (excluding this README), run this from inside `HW3/`:
 
 ```bash
-git diff a4464f5 261f3d9 -- .
+git diff a4464f5 HEAD -- . ':(exclude)README.md'
 ```
 
 ## Setup
@@ -85,7 +88,7 @@ E       AssertionError: assert {'control', 'output'} == {'control'}
 git checkout main
 .venv/bin/pytest tests/test_api.py -k set_in_all_if_branches -v      # reproduction tests: 3 passed
 .venv/bin/pytest tests/test_api.py::TestMeta tests/test_core_tags.py::TestIfCondition tests/test_idtracking.py -v   # all related tests
-.venv/bin/pytest                                                      # full suite: 943 passed
+.venv/bin/pytest                                                      # full suite: 955 passed
 ```
 
 ## Root cause
@@ -111,7 +114,7 @@ older shortcut that was itself wrong:
 
 ## The fix
 
-The fix is in [`src/jinja2/idtracking.py`](src/jinja2/idtracking.py) (+22 / −5 lines):
+The fix is in [`src/jinja2/idtracking.py`](src/jinja2/idtracking.py) (+57 / −5 lines):
 
 1. `visit_If` treats each `elif` as its own branch (its test plus its body),
    matching how the compiler generates `if`/`elif`. The `else` branch is always
@@ -121,13 +124,33 @@ The fix is in [`src/jinja2/idtracking.py`](src/jinja2/idtracking.py) (+22 / −5
    lookup) only if **every** branch assigns it before reading it. All other
    names still resolve from the context, so a read before assignment (#1253)
    still works.
+3. Reads inside **inner scopes** (`for`, `macro`, `call`, `filter`, `with`,
+   `{% set %}…{% endset %}`) count as reads too. Symbol tracking does not visit
+   inner scopes, so while analysing an `if` branch, `FrameSymbolVisitor`
+   records the names they read before the branch assigns them, and those names
+   keep resolving from the context.
+
+### Regression found during validation
+
+The first version of the fix (commit `05ea312`, steps 1 and 2 only) passed every
+existing test. However, a probe of scenarios that no test covered found that it
+changed rendering when an inner scope read the variable before a branch
+assigned it:
+
+```jinja
+{% if c %}{% for i in [1] %}{{ out }}{% endfor %}{% set out = 'a' %}{% else %}{% set out = 'b' %}{% endif %}
+```
+
+Jinja 3.1.6 printed the context value of `out` inside the loop, but the first
+version printed nothing (or raised `UndefinedError` with `StrictUndefined`).
+Step 3 fixes this, and commit `7712e5e` adds tests for every kind of inner scope.
 
 ## Tests added
 
 | File | Tests |
 |---|---|
-| `tests/test_api.py` (`TestMeta`) | **Reproduction:** if/elif/else, if/else, if with several elifs. **Additional (24):** assigned in only some branches; read before assignment (in a branch, an `elif` test, the `if` test, or before the `if`); nested conditionals; block `set`, tuple unpacking, `macro`, `import`; assignments inside `for`/`with` in a branch; `if` inside `for` loops and macros |
-| `tests/test_core_tags.py` (`TestIfCondition`) | Rendering tests: the context value is used exactly on paths that don't assign the variable |
+| `tests/test_api.py` (`TestMeta`) | **Reproduction:** if/elif/else, if/else, if with several elifs. **Additional (28):** assigned in only some branches; read before assignment (in a branch, an `elif` test, the `if` test, before the `if`, or inside an inner scope); nested conditionals; block `set`, tuple unpacking, `macro`, `import`; assignments inside `for`/`with` in a branch; `if` inside `for` loops and macros |
+| `tests/test_core_tags.py` (`TestIfCondition`) | Rendering tests: the context value is used exactly on paths that don't assign the variable, including inner scopes (`for`, `macro`, `call`, `with`, `filter`, block `set`) and `include`/`import … with context` that run before the assignment |
 | `tests/test_idtracking.py` | Symbol tracking results for the new `undefined` load and for read-before-assign |
 
 ## Results
@@ -135,13 +158,20 @@ The fix is in [`src/jinja2/idtracking.py`](src/jinja2/idtracking.py) (+22 / −5
 | | Jinja 3.1.6 | With fix |
 |---|---|---|
 | Reproduction tests | 3 failed | 3 passed |
-| New tests (49 in the related test classes) | 12 failed, 37 passed | 49 passed |
-| Full test suite | 909 passed (existing tests) | 943 passed |
+| Related test classes (`TestMeta`, `TestIfCondition`, `test_idtracking.py`; 61 tests, including the new ones) | 14 failed, 47 passed | 61 passed |
+| Jinja's original 909 tests (unmodified test files) | 909 passed | 909 passed |
+| Full test suite | 909 passed | 955 passed |
 
-The 12 new tests that fail on 3.1.6 are exactly the cases where a variable is
-assigned on every path. The tests that expect a variable *to be reported*
-pass on both versions, so the fix does not simply hide variables used in
-conditionals.
+The 14 tests that fail on 3.1.6 are exactly the cases where a variable is
+assigned on every path. The tests that expect a variable *to be reported*, and
+all rendering tests, pass on both versions. So the fix does not simply hide
+variables used in conditionals, and rendering is unchanged.
+
+A randomized check (in the reflection report) generated 9,000 nested
+if/elif/else templates with inner scopes and rendered each under every
+combination of conditions. Output was identical to Jinja 3.1.6 in all of them,
+and `find_undeclared_variables` never missed a variable that is actually read
+from the context.
 
 ## Known limitation
 
