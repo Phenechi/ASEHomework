@@ -244,6 +244,22 @@ class FrameSymbolVisitor(NodeVisitor):
 
     def __init__(self, symbols: "Symbols") -> None:
         self.symbols = symbols
+        # While visiting an if branch, the names that inner scopes in the
+        # branch read before they are stored in this frame.
+        self.inner_loads: t.Optional[t.Set[str]] = None
+
+    def _track_inner_loads(self, node: nodes.Node) -> None:
+        """Inner scopes are not visited, but they can read names from this
+        frame. Remember the names they read that are not stored yet.
+        """
+        if self.inner_loads is None:
+            return
+
+        for child in node.find_all((nodes.Name, nodes.NSRef)):
+            if (
+                isinstance(child, nodes.NSRef) or child.ctx == "load"
+            ) and child.name not in self.symbols.stores:
+                self.inner_loads.add(child.name)
 
     def visit_Name(
         self, node: nodes.Name, store_as_param: bool = False, **kwargs: t.Any
@@ -265,10 +281,21 @@ class FrameSymbolVisitor(NodeVisitor):
 
         def inner_visit(nodes: t.Iterable[nodes.Node]) -> "Symbols":
             self.symbols = rv = original_symbols.copy()
+            outer_inner_loads = self.inner_loads
+            self.inner_loads = set()
 
             for subnode in nodes:
                 self.visit(subnode, **kwargs)
 
+            # An inner scope that reads a name before the branch stores it
+            # sees the outer value, so the name must still be resolved.
+            for name in self.inner_loads & rv.stores:
+                rv.loads[rv.ref(name)] = (VAR_LOAD_RESOLVE, name)
+
+            if outer_inner_loads is not None:
+                outer_inner_loads.update(self.inner_loads)
+
+            self.inner_loads = outer_inner_loads
             self.symbols = original_symbols
             return rv
 
@@ -285,6 +312,7 @@ class FrameSymbolVisitor(NodeVisitor):
         self.symbols.branch_update(branch_symbols)
 
     def visit_Macro(self, node: nodes.Macro, **kwargs: t.Any) -> None:
+        self._track_inner_loads(node)
         self.symbols.store(node.name)
 
     def visit_Import(self, node: nodes.Import, **kwargs: t.Any) -> None:
@@ -310,26 +338,33 @@ class FrameSymbolVisitor(NodeVisitor):
         is visited as part of the outer scope.
         """
         self.visit(node.iter, **kwargs)
+        self._track_inner_loads(node)
 
     def visit_CallBlock(self, node: nodes.CallBlock, **kwargs: t.Any) -> None:
         self.visit(node.call, **kwargs)
+        self._track_inner_loads(node)
 
     def visit_FilterBlock(self, node: nodes.FilterBlock, **kwargs: t.Any) -> None:
         self.visit(node.filter, **kwargs)
+        self._track_inner_loads(node)
 
     def visit_With(self, node: nodes.With, **kwargs: t.Any) -> None:
         for target in node.values:
             self.visit(target)
+        self._track_inner_loads(node)
 
     def visit_AssignBlock(self, node: nodes.AssignBlock, **kwargs: t.Any) -> None:
         """Stop visiting at block assigns."""
+        self._track_inner_loads(node)
         self.visit(node.target, **kwargs)
 
     def visit_Scope(self, node: nodes.Scope, **kwargs: t.Any) -> None:
         """Stop visiting at scopes."""
+        self._track_inner_loads(node)
 
     def visit_Block(self, node: nodes.Block, **kwargs: t.Any) -> None:
         """Stop visiting at blocks."""
 
     def visit_OverlayScope(self, node: nodes.OverlayScope, **kwargs: t.Any) -> None:
         """Do not visit into overlay scopes."""
+        self._track_inner_loads(node)
