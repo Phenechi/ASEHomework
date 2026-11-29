@@ -216,6 +216,163 @@ class TestMeta:
         x = meta.find_undeclared_variables(ast)
         assert x == {"control"}
 
+    @pytest.mark.parametrize(
+        ("source", "expect"),
+        [
+            # Assigned in only some branches: there is a path where the
+            # value must come from the context.
+            pytest.param(
+                "{% if c %}{% set out = 1 %}{% endif %}{{ out }}",
+                {"c", "out"},
+                id="if-without-else",
+            ),
+            pytest.param(
+                "{% if c == 1 %}{% set out = 1 %}"
+                "{% elif c == 2 %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"c", "out"},
+                id="if-elif-without-else",
+            ),
+            pytest.param(
+                "{% if c %}{% else %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"c", "out"},
+                id="missing-in-if-body",
+            ),
+            pytest.param(
+                "{% if c == 1 %}{% set out = 1 %}{% elif c == 2 %}"
+                "{% else %}{% set out = 3 %}{% endif %}{{ out }}",
+                {"c", "out"},
+                id="missing-in-elif",
+            ),
+            pytest.param(
+                "{% if c %}{% set a = 1 %}{% else %}{% set b = 2 %}{% endif %}"
+                "{{ a }}{{ b }}",
+                {"c", "a", "b"},
+                id="different-names-per-branch",
+            ),
+            # Assigned in every branch, but read from the context first.
+            pytest.param(
+                "{% if c %}{{ out }}{% set out = 1 %}"
+                "{% else %}{% set out = 2 %}{% endif %}",
+                {"c", "out"},
+                id="read-before-set-in-branch",
+            ),
+            pytest.param(
+                "{% if c %}{% set out = 1 %}{% else %}{{ out }}{% endif %}",
+                {"c", "out"},
+                id="read-in-branch-without-set",
+            ),
+            pytest.param(
+                "{% if c %}{% set out = 1 %}{% elif out %}{% set out = 2 %}"
+                "{% else %}{% set out = 3 %}{% endif %}",
+                {"c", "out"},
+                id="read-in-elif-test",
+            ),
+            pytest.param(
+                "{% if out %}{% set out = 1 %}{% else %}{% set out = 2 %}{% endif %}",
+                {"out"},
+                id="read-in-if-test",
+            ),
+            pytest.param(
+                "{{ out }}{% if c %}{% set out = 1 %}"
+                "{% else %}{% set out = 2 %}{% endif %}",
+                {"c", "out"},
+                id="read-before-if",
+            ),
+            # Nested conditionals.
+            pytest.param(
+                "{% if a %}{% if b %}{% set out = 1 %}{% else %}{% set out = 2 %}"
+                "{% endif %}{% else %}{% set out = 3 %}{% endif %}{{ out }}",
+                {"a", "b"},
+                id="nested-all-branches",
+            ),
+            pytest.param(
+                "{% if a %}{% if b %}{% set out = 1 %}{% endif %}"
+                "{% else %}{% set out = 3 %}{% endif %}{{ out }}",
+                {"a", "b", "out"},
+                id="nested-inner-without-else",
+            ),
+            pytest.param(
+                "{% if a %}{% set out = 1 %}{% elif b %}{% if c %}{% set out = 2 %}"
+                "{% else %}{% set out = 3 %}{% endif %}{% else %}{% set out = 4 %}"
+                "{% endif %}{{ out }}",
+                {"a", "b", "c"},
+                id="nested-in-elif-all-branches",
+            ),
+            pytest.param(
+                "{% if a %}{% set out = 1 %}{% elif b %}{% if c %}{% set out = 2 %}"
+                "{% endif %}{% else %}{% set out = 4 %}{% endif %}{{ out }}",
+                {"a", "b", "c", "out"},
+                id="nested-in-elif-without-else",
+            ),
+            # Other kinds of assignment in every branch.
+            pytest.param(
+                "{% if c %}{% set out %}1{% endset %}"
+                "{% else %}{% set out %}2{% endset %}{% endif %}{{ out }}",
+                {"c"},
+                id="block-set",
+            ),
+            pytest.param(
+                "{% if c %}{% set x, y = 1, 2 %}{% else %}{% set x, y = 3, 4 %}"
+                "{% endif %}{{ x }}{{ y }}",
+                {"c"},
+                id="tuple-unpacking",
+            ),
+            pytest.param(
+                "{% if c %}{% macro m() %}1{% endmacro %}"
+                "{% else %}{% macro m() %}2{% endmacro %}{% endif %}{{ m() }}",
+                {"c"},
+                id="macro",
+            ),
+            pytest.param(
+                "{% if c %}{% import 'a.html' as lib %}"
+                "{% else %}{% import 'b.html' as lib %}{% endif %}{{ lib.x }}",
+                {"c"},
+                id="import",
+            ),
+            # Assignments in an inner scope do not count for the branch.
+            pytest.param(
+                "{% if c %}{% for i in seq %}{% set out = 1 %}{% endfor %}"
+                "{% else %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"c", "seq", "out"},
+                id="set-inside-for-in-branch",
+            ),
+            pytest.param(
+                "{% if c %}{% with %}{% set out = 1 %}{% endwith %}"
+                "{% else %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"c", "out"},
+                id="set-inside-with-in-branch",
+            ),
+            # If statements in other scopes.
+            pytest.param(
+                "{% for i in seq %}{% if i %}{% set out = 1 %}"
+                "{% else %}{% set out = 2 %}{% endif %}{{ out }}{% endfor %}",
+                {"seq"},
+                id="in-for-loop",
+            ),
+            pytest.param(
+                "{% for i in seq %}{% if i %}{% set out = 1 %}{% endif %}"
+                "{{ out }}{% endfor %}",
+                {"seq", "out"},
+                id="in-for-loop-without-else",
+            ),
+            pytest.param(
+                "{% set out = 0 %}{% for i in seq %}{% if i %}{% set out = 1 %}"
+                "{% else %}{% set out = 2 %}{% endif %}{{ out }}{% endfor %}",
+                {"seq"},
+                id="in-for-loop-shadowing-outer",
+            ),
+            pytest.param(
+                "{% macro m(c) %}{% if c %}{% set out = 1 %}"
+                "{% else %}{% set out = 2 %}{% endif %}{{ out }}{% endmacro %}",
+                set(),
+                id="in-macro",
+            ),
+        ],
+    )
+    def test_find_undeclared_variables_if_branches(self, env, source, expect):
+        ast = env.parse(source)
+        assert meta.find_undeclared_variables(ast) == expect
+
     def test_find_refererenced_templates(self, env):
         ast = env.parse('{% extends "layout.html" %}{% include helper %}')
         i = meta.find_referenced_templates(ast)

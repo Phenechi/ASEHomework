@@ -337,6 +337,67 @@ class TestIfCondition:
         tmpl = env.from_string("{% if true %}{% set foo = 1 %}{% endif %}{{ foo }}")
         assert tmpl.render() == "1"
 
+    def test_set_in_all_branches_ignores_context(self, env):
+        tmpl = env.from_string(
+            "{% if c == 1 %}{% set out = 1 %}{% elif c == 2 %}{% set out = 2 %}"
+            "{% else %}{% set out = 3 %}{% endif %}{{ out }}"
+        )
+        assert tmpl.render(c=1, out="ctx") == "1"
+        assert tmpl.render(c=2, out="ctx") == "2"
+        assert tmpl.render(c=3, out="ctx") == "3"
+        tmpl = env.from_string(
+            "{% if c %}{% set out = 1 %}{% else %}{% set out = 2 %}{% endif %}{{ out }}"
+        )
+        assert tmpl.render(c=True, out="ctx") == "1"
+        assert tmpl.render(c=False, out="ctx") == "2"
+
+    def test_set_in_some_branches_uses_context(self, env):
+        tmpl = env.from_string(
+            "{% if c == 1 %}{% set out = 1 %}{% elif c == 2 %}"
+            "{% else %}{% set out = 3 %}{% endif %}{{ out }}"
+        )
+        assert tmpl.render(c=1, out="ctx") == "1"
+        assert tmpl.render(c=2, out="ctx") == "ctx"
+        assert tmpl.render(c=2) == ""
+        assert tmpl.render(c=3, out="ctx") == "3"
+
+    def test_set_in_nested_branches(self, env):
+        tmpl = env.from_string(
+            "{% if a %}{% if b %}{% set out = 1 %}{% endif %}"
+            "{% else %}{% set out = 3 %}{% endif %}{{ out }}"
+        )
+        assert tmpl.render(a=True, b=True, out="ctx") == "1"
+        assert tmpl.render(a=True, b=False, out="ctx") == "ctx"
+        assert tmpl.render(a=False, b=False, out="ctx") == "3"
+        tmpl = env.from_string(
+            "{% if a %}{% if b %}{% set out = 1 %}{% else %}{% set out = 2 %}"
+            "{% endif %}{% else %}{% set out = 3 %}{% endif %}{{ out }}"
+        )
+        assert tmpl.render(a=True, b=True, out="ctx") == "1"
+        assert tmpl.render(a=True, b=False, out="ctx") == "2"
+        assert tmpl.render(a=False, b=False, out="ctx") == "3"
+
+    def test_set_in_all_branches_read_from_context_first(self, env):
+        tmpl = env.from_string(
+            "{% if c %}{{ out }}{% set out = 1 %}"
+            "{% else %}{% set out = 2 %}{% endif %}{{ out }}"
+        )
+        assert tmpl.render(c=True, out="ctx") == "ctx1"
+        assert tmpl.render(c=False, out="ctx") == "2"
+        tmpl = env.from_string(
+            "{% if c %}{% set out = 1 %}{% elif out %}{% set out = 2 %}"
+            "{% else %}{% set out = 3 %}{% endif %}{{ out }}"
+        )
+        assert tmpl.render(c=False, out="ctx") == "2"
+        assert tmpl.render(c=False, out="") == "3"
+
+    def test_set_in_all_branches_in_loop(self, env):
+        tmpl = env.from_string(
+            "{% for i in seq %}{% if i %}{% set out = 'T' %}"
+            "{% else %}{% set out = 'F' %}{% endif %}{{ out }}{% endfor %}"
+        )
+        assert tmpl.render(seq=[1, 0, 1], out="ctx") == "TFT"
+
 
 class TestMacros:
     def test_simple(self, env_trim):
