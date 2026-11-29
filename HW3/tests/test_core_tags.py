@@ -398,6 +398,63 @@ class TestIfCondition:
         )
         assert tmpl.render(seq=[1, 0, 1], out="ctx") == "TFT"
 
+    @pytest.mark.parametrize(
+        "inner",
+        [
+            pytest.param("{% for i in [1] %}{{ out }}{% endfor %}", id="for"),
+            pytest.param(
+                "{% macro m() %}{{ out }}{% endmacro %}{{ m() }}", id="macro"
+            ),
+            pytest.param(
+                "{% macro w() %}{{ caller() }}{% endmacro %}"
+                "{% call w() %}{{ out }}{% endcall %}",
+                id="call",
+            ),
+            pytest.param("{% with %}{{ out }}{% endwith %}", id="with"),
+            pytest.param(
+                "{% filter upper %}{{ out }}{% endfilter %}", id="filter"
+            ),
+            pytest.param(
+                "{% set tmp %}{{ out }}{% endset %}{{ tmp }}", id="set-block"
+            ),
+        ],
+    )
+    def test_set_in_all_branches_inner_scope_reads_first(self, env, inner):
+        # An inner scope that reads the variable before the branch assigns
+        # it sees the value from the context.
+        tmpl = env.from_string(
+            "{% if c %}" + inner + "{% set out = 'a' %}"
+            "{% else %}{% set out = 'b' %}{% endif %}|{{ out }}"
+        )
+        assert tmpl.render(c=True, out="ctx").lower() == "ctx|a"
+        assert tmpl.render(c=False, out="ctx") == "|b"
+
+    def test_set_in_all_branches_inner_scope_reads_after(self, env):
+        tmpl = env.from_string(
+            "{% if c %}{% set out = 'a' %}{% for i in [1] %}{{ out }}{% endfor %}"
+            "{% else %}{% set out = 'b' %}{% endif %}|{{ out }}"
+        )
+        assert tmpl.render(c=True, out="ctx") == "a|a"
+        assert tmpl.render(c=False, out="ctx") == "|b"
+
+    def test_set_in_all_branches_include_before_set(self):
+        env = Environment(
+            loader=DictLoader(
+                {
+                    "show": "<{{ out }}>",
+                    "main": "{% if c %}{% include 'show' %}{% set out = 'a' %}"
+                    "{% else %}{% set out = 'b' %}{% endif %}{% include 'show' %}",
+                    "lib": "{% macro get() %}{{ out }}{% endmacro %}",
+                    "imp": "{% if c %}{% import 'lib' as lib with context %}"
+                    "{{ lib.get() }}{% set out = 'a' %}{% else %}"
+                    "{% set out = 'b' %}{% endif %}|{{ out }}",
+                }
+            )
+        )
+        assert env.get_template("main").render(c=True, out="ctx") == "<ctx><a>"
+        assert env.get_template("main").render(c=False, out="ctx") == "<b>"
+        assert env.get_template("imp").render(c=True, out="ctx") == "ctx|a"
+
 
 class TestMacros:
     def test_simple(self, env_trim):

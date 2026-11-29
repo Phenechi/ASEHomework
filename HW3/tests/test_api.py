@@ -367,6 +367,32 @@ class TestMeta:
                 set(),
                 id="in-macro",
             ),
+            # An inner scope that reads the name before the branch assigns
+            # it sees the value from the context.
+            pytest.param(
+                "{% if c %}{% for i in seq %}{{ out }}{% endfor %}{% set out = 1 %}"
+                "{% else %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"c", "seq", "out"},
+                id="for-reads-before-set",
+            ),
+            pytest.param(
+                "{% if c %}{% set tmp %}{{ out }}{% endset %}{% set out = 1 %}"
+                "{% else %}{% set tmp = '' %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"c", "out"},
+                id="set-block-reads-before-set",
+            ),
+            pytest.param(
+                "{% if a %}{% if b %}{% with %}{{ out }}{% endwith %}{% endif %}"
+                "{% set out = 1 %}{% else %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"a", "b", "out"},
+                id="nested-if-with-reads-before-set",
+            ),
+            pytest.param(
+                "{% if c %}{% set out = 1 %}{% for i in seq %}{{ out }}{% endfor %}"
+                "{% else %}{% set out = 2 %}{% endif %}{{ out }}",
+                {"c", "seq"},
+                id="for-reads-after-set",
+            ),
         ],
     )
     def test_find_undeclared_variables_if_branches(self, env, source, expect):
